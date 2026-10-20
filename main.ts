@@ -1,6 +1,7 @@
 import {
   addIcon,
   App,
+  ColorComponent,
   ItemView,
   Keymap,
   Menu,
@@ -11,6 +12,7 @@ import {
   setIcon,
   setTooltip,
   Setting,
+  SliderComponent,
   TAbstractFile,
   TFile,
   WorkspaceLeaf,
@@ -19,6 +21,7 @@ import {
 import { getApiSafe } from 'front-matter-plugin-api-provider';
 
 import { ActivityFile, ActivityKind, backfillTimes, collectVisibleExtensions, countVisibleExtensions, dateGroupFor, extensionForPath, extensionLabel, isVisibleVaultPath, latestActivity, listVisibleFiles } from './activity';
+import { ActivityColors, defaultActivityOpacity, normalizeActivityColors } from './color-settings';
 
 interface BookmarkedFile {
   ctime: number;
@@ -54,6 +57,7 @@ interface RecentFilesData {
   trackCreated: boolean;
   trackModified: boolean;
   showActivityDetails: boolean;
+  activityColors: ActivityColors;
   disabledExtensions: string[];
   clearedAt: number;
   dismissedFiles: Record<string, number>;
@@ -66,6 +70,23 @@ const backfillDays = 30;
 const activityLabels: Record<ActivityKind, string> = {
   opened: '打开', created: '新建', modified: '修改',
 };
+const activityThemeColors: Record<ActivityKind, { cssVar: string; fallback: string }> = {
+  created: { cssVar: '--color-green', fallback: '#22c55e' },
+  modified: { cssVar: '--color-orange', fallback: '#f59e0b' },
+  opened: { cssVar: '--color-blue', fallback: '#3b82f6' },
+};
+
+function themeColorHex(containerEl: HTMLElement, kind: ActivityKind): string {
+  const { cssVar, fallback } = activityThemeColors[kind];
+  const probe = containerEl.createSpan();
+  probe.style.color = `var(${cssVar}, ${fallback})`;
+  const channels = getComputedStyle(probe).color.match(/^rgba?\(\s*(\d+)[,\s]+(\d+)[,\s]+(\d+)/i);
+  probe.remove();
+  if (!channels) return fallback;
+  return '#' + channels.slice(1, 4)
+    .map((channel) => Number(channel).toString(16).padStart(2, '0')).join('');
+}
+
 const groupLabels = {
   today: '今天', yesterday: '昨天', week: '近 7 天', month: '近一个月', older: '更早',
 };
@@ -79,6 +100,7 @@ const DEFAULT_DATA: RecentFilesData = {
   trackCreated: true,
   trackModified: true,
   showActivityDetails: false,
+  activityColors: {},
   disabledExtensions: [],
   clearedAt: 0,
   dismissedFiles: {},
@@ -217,7 +239,13 @@ class RecentFilesListView extends ItemView {
       const navFileTitle = navFile.createDiv({
         cls: 'tree-item-self is-clickable nav-file-title recent-files-title',
       });
-      if (activity.kind) navFileTitle.addClass(`recent-activity-kind-${activity.kind}`);
+      if (activity.kind) {
+        navFileTitle.addClass(`recent-activity-kind-${activity.kind}`);
+        const colors = this.data.activityColors[activity.kind];
+        if (colors?.color) navFileTitle.style.setProperty('--recent-activity-kind-color', colors.color);
+        navFileTitle.style.setProperty('--recent-activity-kind-opacity',
+          `${colors?.opacity ?? defaultActivityOpacity}%`);
+      }
       const navFileTitleContent = navFileTitle.createDiv({
         cls: 'tree-item-inner nav-file-title-content',
       });
@@ -451,6 +479,7 @@ export default class RecentFilesPlugin extends Plugin {
     this.data = { ...DEFAULT_DATA, ...savedData };
     this.data.disabledExtensions = Array.isArray(saved?.disabledExtensions)
       ? saved.disabledExtensions.map((extension) => extension.toLowerCase()) : [];
+    this.data.activityColors = normalizeActivityColors(saved?.activityColors);
     this.data.dismissedFiles = saved?.dismissedFiles ?? {};
     this.data.recentFiles = saved?.recentFiles ?? [];
     this.sortAndTrim();
@@ -751,10 +780,18 @@ class RecentFilesSettingTab extends PluginSettingTab {
     fileTypesEl.setText('正在扫描笔记库…');
     void this.displayFileTypes(fileTypesEl);
 
+    new Setting(containerEl)
+      .setName('活动颜色')
+      .setDesc('点击色块选择颜色，滑杆调整背景透明度。')
+      .setHeading();
+    for (const kind of ['created', 'modified', 'opened'] as const) {
+      this.addActivityColorSetting(containerEl, kind);
+    }
+
     new Setting(containerEl).setName('其他设置').setHeading();
     new Setting(containerEl)
       .setName('显示活动文字和时间')
-      .setDesc('绿色表示新建，橙色表示修改，蓝色表示打开。窄侧栏会自动隐藏右侧文字。')
+      .setDesc('窄侧栏会自动隐藏右侧文字。')
       .addToggle((toggle) => toggle
         .setValue(this.plugin.data.showActivityDetails)
         .onChange((value) => {
@@ -875,6 +912,63 @@ class RecentFilesSettingTab extends PluginSettingTab {
           void this.plugin.saveData();
         };
       });
+  }
+
+  private addActivityColorSetting(containerEl: HTMLElement, kind: ActivityKind): void {
+    const setting = new Setting(containerEl)
+      .setName(activityLabels[kind])
+      .setClass('recent-activity-color-setting');
+    let colorPicker: ColorComponent | null = null;
+    let slider: SliderComponent | null = null;
+    const updatePreview = (): void => {
+      const preference = this.plugin.data.activityColors[kind];
+      const opacity = preference?.opacity ?? defaultActivityOpacity;
+      setting.setDesc(`背景透明度 ${100 - opacity}%`);
+      setting.settingEl.style.setProperty('--recent-activity-kind-color',
+        preference?.color ?? `var(${activityThemeColors[kind].cssVar})`);
+      setting.settingEl.style.setProperty('--recent-activity-kind-opacity', `${opacity}%`);
+    };
+    const save = (): void => {
+      updatePreview();
+      this.plugin.redrawView();
+      void this.plugin.saveData();
+    };
+    setting.addColorPicker((picker) => {
+      colorPicker = picker;
+      picker
+        .setValue(this.plugin.data.activityColors[kind]?.color ?? themeColorHex(setting.settingEl, kind))
+        .onChange((color) => {
+          if (!/^#[0-9a-f]{6}$/i.test(color)) return;
+          this.plugin.data.activityColors[kind] = {
+            ...this.plugin.data.activityColors[kind], color: color.toLowerCase(),
+          };
+          save();
+        });
+    });
+    setting.addSlider((component) => {
+      slider = component;
+      component.sliderEl.setAttribute('aria-label', `${activityLabels[kind]}背景透明度`);
+      component
+        .setLimits(0, 100, 1)
+        .setValue(100 - (this.plugin.data.activityColors[kind]?.opacity ?? defaultActivityOpacity))
+        .setDynamicTooltip()
+        .onChange((transparency) => {
+          this.plugin.data.activityColors[kind] = {
+            ...this.plugin.data.activityColors[kind], opacity: 100 - transparency,
+          };
+          save();
+        });
+    });
+    setting.addExtraButton((button) => button
+      .setIcon('rotate-ccw')
+      .setTooltip('恢复主题颜色和默认透明度')
+      .onClick(() => {
+        colorPicker?.setValue(themeColorHex(setting.settingEl, kind));
+        slider?.setValue(100 - defaultActivityOpacity);
+        delete this.plugin.data.activityColors[kind];
+        save();
+      }));
+    updatePreview();
   }
 
   private async displayFileTypes(containerEl: HTMLElement): Promise<void> {

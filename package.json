@@ -1,6 +1,6 @@
 {
   "name": "recent-activity-hz",
-  "version": "0.1.4",
+  "version": "0.1.5",
   "description": "Show opened, created, and modified vault files by date and type",
   "main": "main.js",
   "scripts": {

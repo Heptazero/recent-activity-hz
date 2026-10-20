@@ -30,11 +30,25 @@
 }
 
 .recent-files-title[class*="recent-activity-kind-"]:not(.is-active) {
-  background-color: color-mix(in srgb, var(--recent-activity-kind-color) 10%, transparent);
+  background-color: color-mix(in srgb, var(--recent-activity-kind-color) var(--recent-activity-kind-opacity, 10%), transparent);
 }
 
 .recent-files-title[class*="recent-activity-kind-"]:not(.is-active):hover {
-  background-color: color-mix(in srgb, var(--recent-activity-kind-color) 12%, var(--background-modifier-hover));
+  background-color: color-mix(in srgb, var(--recent-activity-kind-color) var(--recent-activity-kind-opacity, 10%), var(--background-modifier-hover));
+}
+
+.recent-activity-color-setting {
+  border-inline-start: 3px solid var(--recent-activity-kind-color);
+  background-color: color-mix(in srgb, var(--recent-activity-kind-color) var(--recent-activity-kind-opacity, 10%), transparent);
+}
+
+.recent-activity-color-setting .setting-item-control {
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.recent-activity-color-setting input[type="range"] {
+  width: 130px;
 }
 
 .recent-activity-hide-details .recent-activity-detail,
